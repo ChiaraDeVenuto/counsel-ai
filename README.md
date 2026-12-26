@@ -113,7 +113,7 @@ Existing contract-analysis products sit at enterprise price points and target pr
 ### Install
 
 ```bash
-git clone https://github.com/ChiaraDev/counsel-ai.git
+git clone https://github.com/ChiaraDeVenuto/counsel-ai.git
 cd counsel-ai
 npm install
 ```
