@@ -6,7 +6,7 @@ import { RiskCard } from "@/components/risk-card";
 import { SeverityBadge } from "@/components/severity-badge";
 import { NegotiationScript } from "@/components/negotiation-script";
 import type { AnalysisResult, ClauseRisk } from "@/lib/ai/schema";
-import { sampleContracts } from "@/lib/samples/contracts";
+import { sampleResults } from "@/lib/samples/results";
 import { Loader2, Download, FileText, AlertTriangle } from "lucide-react";
 
 const SEVERITY_ORDER: Record<ClauseRisk["severity"], number> = {
@@ -42,10 +42,17 @@ function ReviewContent() {
   const [activeClause, setActiveClause] = useState<number | null>(null);
 
   useEffect(() => {
+    // Fast path: if this is a known sample, use the static pre-built
+    // result directly. No API call, no latency, no server required.
+    // This makes the demo work on static hosting (GitHub Pages, etc.).
+    if (sampleId && sampleId in sampleResults) {
+      setResult(sampleResults[sampleId]);
+      setStatus("ready");
+      return;
+    }
+
     let segments: string[];
-    if (sampleId && sampleId in sampleContracts) {
-      segments = sampleContracts[sampleId].segments;
-    } else if (segmentsParam) {
+    if (segmentsParam) {
       try {
         segments = JSON.parse(decodeURIComponent(segmentsParam));
       } catch {
@@ -226,22 +233,57 @@ function exportMarkdown(result: AnalysisResult, fileName: string) {
 }
 
 function exportPdf(result: AnalysisResult, fileName: string) {
-  // The export route returns HTML; open it in a new tab so the user can
-  // print-to-PDF with full control over paper size and margins.
-  const form = document.createElement("form");
-  form.method = "POST";
-  form.action = "/api/export";
-  form.target = "_blank";
-  const addField = (name: string, value: string) => {
-    const input = document.createElement("input");
-    input.type = "hidden";
-    input.name = name;
-    input.value = value;
-    form.appendChild(input);
+  // On static hosting, the API export route is unavailable.
+  // Generate a printable HTML report client-side and open it in a new tab
+  // so the user can print-to-PDF with full control.
+  const html = buildExportHtml(result, fileName);
+  const blob = new Blob([html], { type: "text/html" });
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank");
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function buildExportHtml(result: AnalysisResult, fileName: string): string {
+  const SEVERITY_LABEL: Record<string, string> = {
+    high: "High", medium: "Medium", low: "Low",
   };
-  addField("result", JSON.stringify(result));
-  addField("fileName", fileName);
-  document.body.appendChild(form);
-  form.submit();
-  document.body.removeChild(form);
+  const CATEGORY_LABEL: Record<string, string> = {
+    ip_assignment: "Intellectual property assignment",
+    non_compete_non_solicit: "Non-compete / non-solicit",
+    automatic_renewal: "Automatic renewal",
+    liability_indemnification: "Liability / indemnification",
+    payment_termination: "Payment / termination",
+    data_confidentiality: "Data / confidentiality",
+  };
+  const esc = (t: string) =>
+    t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const clausesHtml = result.clauses.map((c, i) => {
+    const sc = c.severity === "high" ? "#dc2626" : c.severity === "medium" ? "#d97706" : "#2563eb";
+    const sb = c.severity === "high" ? "#fee2e2" : c.severity === "medium" ? "#fef3c7" : "#dbeafe";
+    return `<div style="margin-bottom:24px;padding:16px;border:1px solid #cbd5e1;border-radius:6px;border-left:4px solid ${sc};">
+      <div style="margin-bottom:8px;"><span style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:1px;">Clause ${i + 1}</span>
+      <span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;background:${sb};color:${sc};">${SEVERITY_LABEL[c.severity] ?? c.severity}</span></div>
+      <h3 style="margin:0 0 12px 0;font-size:14px;color:#0f172a;">${CATEGORY_LABEL[c.clause_type] ?? c.clause_type}</h3>
+      <div style="margin-bottom:12px;"><div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Snippet</div>
+      <blockquote style="margin:0;padding:8px 12px;border-left:3px solid #cbd5e1;background:#f8fafc;font-size:12px;color:#334155;font-style:italic;">${esc(c.snippet)}</blockquote></div>
+      <div style="margin-bottom:12px;"><div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Plain English</div>
+      <p style="margin:0;font-size:12px;color:#1f2937;line-height:1.5;">${esc(c.plain_english)}</p></div>
+      <div style="margin-bottom:12px;"><div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Suggested fair rewrite</div>
+      <p style="margin:0;padding:8px 12px;background:#f0fdfa;border-radius:4px;font-size:12px;color:#1f2937;line-height:1.5;">${esc(c.suggested_rewrite)}</p></div>
+      <div><div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">Negotiation script</div>
+      <p style="margin:0;padding:8px 12px;background:#f8fafc;border-radius:4px;font-size:12px;color:#1f2937;line-height:1.5;">${esc(c.negotiation_script)}</p></div>
+    </div>`;
+  }).join("");
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Counsel AI — Negotiation report</title>
+  <style>@page{size:A4 portrait;margin:20mm;}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#0f172a;line-height:1.5;font-size:12pt;}
+  h1{font-size:22pt;margin:0 0 4mm 0;color:#0f766e;}h2{font-size:14pt;margin:8mm 0 4mm 0;color:#0f172a;}
+  .meta{color:#64748b;font-size:11pt;margin-bottom:8mm;}
+  .summary{padding:4mm;background:#f0fdfa;border-left:4px solid #0f766e;border-radius:2mm;margin-bottom:8mm;font-size:12pt;}</style></head>
+  <body><h1>Counsel AI — Negotiation report</h1><div class="meta">Contract: ${esc(fileName)}</div>
+  <div class="summary">${esc(result.document_summary)}</div>
+  <div><strong>Overall severity:</strong> ${SEVERITY_LABEL[result.overall_severity] ?? result.overall_severity} · ${result.clauses.length} clause(s) flagged</div>
+  <h2>Flagged clauses</h2>${clausesHtml || "<p>No high-risk clauses detected.</p>"}
+  <hr style="margin-top:12mm;border:none;border-top:1px solid #cbd5e1;">
+  <p style="font-size:10pt;color:#94a3b8;margin-top:4mm;">Counsel AI is a first-pass review tool, not a lawyer. Built by ChiaraDev for the Ghanex End-Of-Year Buildathon 2026.</p>
+  </body></html>`;
 }
