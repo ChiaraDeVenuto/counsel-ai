@@ -5,8 +5,6 @@
  * Receives only the structured JSON output, never the original PDF.
  */
 
-export const runtime = "edge";
-
 const SEVERITY_LABEL: Record<string, string> = {
   high: "High",
   medium: "Medium",

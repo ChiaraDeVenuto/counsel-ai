@@ -16,8 +16,6 @@ import { SYSTEM_PROMPT } from "@/lib/ai/prompts";
 import { retrieveClauseTemplates } from "@/lib/clauses/retrieve";
 import { sampleResults } from "@/lib/samples/results";
 
-export const runtime = "edge";
-
 export async function POST(req: Request) {
   let body: { segments?: string[]; documentType?: string };
   try {
